@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="app-version" content="2026-11-23e">
+<meta name="app-version" content="2026-12-04a">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
@@ -702,6 +702,9 @@ tr.anulado td{color:#999}tr.anulado td.der{text-decoration:line-through}
 .oi-s em.t{color:#333;border:1px solid #999}
 .oi-ley{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:center;font-size:8.5px;margin-top:6px}
 .oi-ley span{display:inline-flex;align-items:center;gap:4px}.oi-ley i{width:9px;height:9px;border:.5px solid #888;display:inline-block}
+.lectura-barra{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:8px 14px;background:var(--alerta-claro);color:var(--alerta);font-weight:700;font-size:14px;line-height:1.3;text-align:center;border-bottom:1px solid var(--linea)}
+.lectura-barra[hidden]{display:none}
+.lectura-barra .btn{min-height:0;padding:4px 12px;font-size:13px}
 </style>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -739,6 +742,7 @@ tr.anulado td{color:#999}tr.anulado td.der{text-decoration:line-through}
       </div>
     </div>
   </header>
+  <div class="lectura-barra" id="lecturaBarra" role="status" hidden><span id="lecturaTxt">Conectando con la nube…</span><button class="btn chico" type="button" id="lecturaReint" hidden>Reintentar</button></div>
   <nav class="bottom-nav" id="bottomNav" aria-label="Navegación">
     <button data-bn="btnResumen"><i>🏠</i>Resumen</button>
     <button data-bn="btnPacientes"><i>👥</i>Pacientes</button>
@@ -1201,7 +1205,7 @@ function edadTexto(f){
 }
 function avisar(t){const a=$('#aviso');a.textContent=t;a.classList.add('ver');clearTimeout(a._t);a._t=setTimeout(()=>a.classList.remove('ver'),2200);}
 let tGuarda;
-function guardar(){ultimaEdicion=Date.now();try{reubicarCarasDerechas();sincronizarInicialAuto();vincularCitasPacientes();completarProcedimientosVacios();}catch(e){}versionDatos++;clearTimeout(tGuarda);tGuarda=setTimeout(async()=>{
+function guardar(){if(bloqueoLectura())return;ultimaEdicion=Date.now();try{reubicarCarasDerechas();sincronizarInicialAuto();vincularCitasPacientes();completarProcedimientosVacios();}catch(e){}versionDatos++;clearTimeout(tGuarda);tGuarda=setTimeout(async()=>{
   const miSeq=++seqGuardado,json=JSON.stringify(datos),viaNube=almacen!==almacenLocal;
   /* Lo que no se confirma en la nube queda marcado como «pendiente» y se junta con la nube al volver la conexión.
      La «base» es la última versión que este dispositivo y la nube compartían. */
@@ -1245,6 +1249,7 @@ async function cargar(pre){try{const r=(typeof pre==='string')?{value:pre}:await
 
 /* ================= sincronización en la nube ================= */
 function actualizarBotonNube(){
+  actualizarLectura();
   const b=$('#btnNube');if(!b)return;
   if(nubeActiva&&nubeAuth&&nubeAuth.currentUser){b.textContent='☁ '+nubeAuth.currentUser.email+(almacen===almacenLocal?' · sin conexión':'');}
   else{b.textContent='Nube: sin conectar';}
@@ -1284,7 +1289,7 @@ async function migrarOCargarNube(){
       try{
         const json=JSON.stringify(datos);
         await conTiempo(almacenNube.set(CLAVE,json),8000);
-        marcarUsaNube();limpiarPendiente(json);try{await almacenLocal.set(CLAVE,json);guardarSinc(json);}catch(e){}pintar();avisar('Tus datos de este dispositivo se subieron a la nube');
+        marcarUsaNube();limpiarPendiente(json);try{await almacenLocal.set(CLAVE,json);guardarSinc(json);}catch(e){}repintarLugar();avisar('Tus datos de este dispositivo se subieron a la nube');
       }catch(e2){pasarAModoLocal();}
       return;
     }
@@ -1332,7 +1337,7 @@ async function migrarOCargarNube(){
     await cargar(json);
     limpiarPendiente(json);
     try{const j=JSON.stringify(datos);await almacenLocal.set(CLAVE,j);guardarSinc(j);}catch(e){}
-    pintar();avisar('Se juntaron los cambios hechos sin conexión con los de la nube');
+    repintarLugar();avisar('Se juntaron los cambios hechos sin conexión con los de la nube');
     return;
   }
   await cargar(rawNube);   // ya se bajó arriba: no se vuelve a leer la nube
@@ -1342,7 +1347,7 @@ async function migrarOCargarNube(){
   // copia en este dispositivo: así, sin internet, siguen viéndose los pacientes de la última vez que abriste con conexión
   try{const j=JSON.stringify(datos);await almacenLocal.set(CLAVE,j);guardarSinc(j);}catch(e){}
   try{await subirImagenesPendientes();}catch(e){}
-  pintar();avisar('Datos sincronizados desde la nube');
+  repintarLugar();avisar('Datos sincronizados desde la nube');
   setTimeout(copiaNubeDelDia,5000);
 }
 function abrirLoginNube(){
@@ -1410,6 +1415,7 @@ async function arrancar(){
   inicializarFirebase();
   inicializarGoogleCalendar();
   await cargar(); // primero lo que haya localmente, para no mostrar la app vacía
+  actualizarLectura();   // hasta confirmar la nube, solo lectura
   aplicarTema();
   restaurarLugar();
   if(nubeAuth){
@@ -1433,6 +1439,7 @@ async function arrancar(){
   }else{
     actualizarBotonNube();
   }
+  lecturaListo=true;actualizarLectura();
   restaurarLugar(true);   // con los datos de la nube ya cargados, se vuelve a abrir donde estabas
   revisarCitaEnlace();
 }
@@ -9603,7 +9610,7 @@ async function subirImagenesPendientes(){
 }
 function pasarAModoLocal(){
   almacen=almacenLocal;actualizarBotonNube();
-  avisar('Sin conexión con la nube: trabajas con la copia de este dispositivo. Lo que anotes se subirá solo al volver el internet');
+  avisar('Sin conexión con la nube: modo solo lectura hasta que vuelva la conexión');
 }
 async function reintentarNube(){
   if(!nubeAuth||!nubeAuth.currentUser||!usaNube()||almacen!==almacenLocal)return;
@@ -9611,7 +9618,56 @@ async function reintentarNube(){
   almacen=almacenNube;
   await migrarOCargarNube();
 }
-window.addEventListener('online',()=>setTimeout(reintentarNube,1500));
+window.addEventListener('online',()=>{actualizarLectura();setTimeout(reintentarNube,1500);});
+window.addEventListener('offline',()=>actualizarLectura());
+/* ---------- modo solo lectura ----------
+   Sin internet o sin conexión con la nube, la app solo deja mirar: no se guarda nada (así un equipo desconectado no
+   puede borrar ni pisar lo que está en la nube). Lo que se intente cambiar se deshace y se avisa. Al volver la
+   conexión se cargan los datos de la nube y se trabaja normal. Buscar, cambiar de pestaña e imprimir siguen funcionando. */
+var modoLectura=false,lecturaFoto=null,lecturaListo=false,lecturaRepinta=0;
+function sinConexionNube(){
+  return !(nubeActiva&&nubeAuth&&nubeAuth.currentUser&&almacen===almacenNube&&navigator.onLine!==false);
+}
+function actualizarLectura(){
+  const antes=modoLectura;modoLectura=sinConexionNube();
+  if(modoLectura&&!antes)lecturaFoto=JSON.stringify(datos);   // así estaba todo al quedar sin conexión
+  if(!modoLectura)lecturaFoto=null;
+  if(document.body)document.body.classList.toggle('solo-lectura',modoLectura);
+  const bar=document.getElementById('lecturaBarra');if(!bar)return;
+  bar.hidden=!modoLectura;
+  const conectando=!lecturaListo&&!!nubeAuth&&navigator.onLine!==false;
+  const txt=conectando?'Conectando con la nube… mientras tanto, solo lectura.'
+    :navigator.onLine===false?'Sin internet: solo lectura. No se guardan cambios hasta que vuelva la conexión.'
+    :!(nubeAuth&&nubeAuth.currentUser)?'Nube sin conectar: solo lectura. Inicia sesión en la nube para anotar.'
+    :'Sin conexión con la nube: solo lectura. No se guardan cambios.';
+  document.getElementById('lecturaTxt').textContent=txt;
+  const br=document.getElementById('lecturaReint');
+  br.hidden=conectando||navigator.onLine===false;
+  br.textContent=nubeAuth&&nubeAuth.currentUser?'Reintentar':'Conectar';
+}
+function bloqueoLectura(){
+  if(!modoLectura)return false;
+  // se deshace lo que se intentó cambiar y se vuelve a mostrar como estaba
+  if(lecturaFoto!==null&&JSON.stringify(datos)!==lecturaFoto){
+    try{datos=JSON.parse(lecturaFoto);normalizarDatos();}catch(e){}
+    if(Date.now()-lecturaRepinta>800){lecturaRepinta=Date.now();setTimeout(()=>{try{pintar();}catch(e){}},0);}
+  }
+  if(lecturaListo)avisar('Modo solo lectura: no se guardó. Vuelve a conectarte a la nube para anotar.');
+  return true;
+}
+// sin conexión no se puede escribir en las fichas (sí en los buscadores y al iniciar sesión en la nube)
+document.addEventListener('beforeinput',e=>{
+  if(!modoLectura)return;const t=e.target;
+  if(t&&(t.type==='email'||t.type==='password'))return;
+  if(t&&t.id&&/buscar|filtro/i.test(t.id))return;
+  e.preventDefault();avisar('Modo solo lectura: sin conexión con la nube no se puede escribir.');
+},true);
+document.getElementById('lecturaReint').onclick=async()=>{
+  if(!(nubeAuth&&nubeAuth.currentUser)){abrirNube();return;}
+  const b=document.getElementById('lecturaReint');b.disabled=true;b.textContent='Conectando…';
+  almacen=almacenNube;try{await migrarOCargarNube();}catch(e){}
+  b.disabled=false;actualizarBotonNube();
+};
 setInterval(()=>{if(hayPendiente()&&navigator.onLine!==false)reintentarNube();},60000);
 
 /* ---------- modal ---------- */
@@ -9665,8 +9721,8 @@ function aplicarModoOscuro(on){
 })();
 /* ---------- al recargar la página, se vuelve a donde estabas (paciente y pestaña, agenda, recetas…) en vez del inicio ----------
    Se guarda en sessionStorage: dura mientras esté abierta esa pestaña del navegador (también tras la actualización automática). */
-const LS_LUGAR='mediks-lugar';let lugarListo=false;
-function anotarLugar(l){if(!lugarListo)return;try{const prev=JSON.parse(sessionStorage.getItem(LS_LUGAR)||'{}');
+const LS_LUGAR='mediks-lugar';let lugarListo=false;var lugarActual=null;
+function anotarLugar(l){lugarActual=l;if(!lugarListo)return;try{const prev=JSON.parse(sessionStorage.getItem(LS_LUGAR)||'{}');
   sessionStorage.setItem(LS_LUGAR,JSON.stringify({...l,agFecha:agendaFecha,agVista:agendaVista,sy:prev.v===l.v&&prev.sel===l.sel?prev.sy:0}));}catch(e){}}
 const VISTAS_RECORDABLES=['verResumen','verAgenda','verTareas','verRecetas','verListaPacientes','verProfesionales','verProdProfesional','verGastos',
   'verInventario','verTodosControles','verConfig','verRespaldo','verReporte','verCaja','verCitasLinea','verSolicitudes'];
@@ -9674,6 +9730,7 @@ VISTAS_RECORDABLES.forEach(nombre=>{const f=window[nombre];if(typeof f!=='functi
   window[nombre]=function(...a){const r=f.apply(this,a);anotarLugar({v:nombre,a:a.filter(x=>typeof x==='string'||typeof x==='number')});return r;};});
 function restaurarLugar(final){
   let l=null;try{l=JSON.parse(sessionStorage.getItem(LS_LUGAR)||'null');}catch(e){}
+  if(final&&mismoLugar(l)){lugarListo=true;return;}   // ya estás ahí (la nube repintó en su sitio): no se mueve nada
   try{
     if(l&&l.agFecha)agendaFecha=l.agFecha;if(l&&l.agVista)agendaVista=l.agVista;
     if(l&&l.v==='paciente'&&pac(l.sel)){selId=l.sel;pestana=l.pest||'ficha';recetaEditando=l.rx&&(pac(l.sel).recetas||[]).some(r=>r.id===l.rx)?l.rx:null;pintar();}
@@ -9682,6 +9739,19 @@ function restaurarLugar(final){
     if(l&&l.sy)setTimeout(()=>{const m=document.querySelector('main');if(m&&m.scrollHeight>m.clientHeight)m.scrollTop=l.sy;else window.scrollTo(0,l.sy);},80);
   }catch(e){console.error(e);pintar();}
   if(final)lugarListo=true;
+}
+function mismoLugar(l){const a=lugarActual;if(!a)return !l;if(!l)return a.v==='inicio';
+  return a.v===l.v&&String(a.sel||'')===String(l.sel||'')&&(a.v!=='paciente'||a.pest===l.pest);}
+/* Repinta la pantalla en la que estás (agenda, lista, paciente…) sin moverte de ahí ni del punto donde bajaste.
+   Se usa cuando llegan los datos de la nube: antes se volvía a la pantalla de inicio. */
+function repintarLugar(){
+  const l=lugarActual,main=document.querySelector('main'),sTop=main?main.scrollTop:0,winY=window.scrollY;
+  try{
+    if(l&&['verTodosControles','verConfig','verRespaldo','verSolicitudes'].includes(l.v)){pintarLista();}   // son ventanas: no se vuelven a abrir solas
+    else if(l&&l.v!=='paciente'&&l.v!=='inicio'&&VISTAS_RECORDABLES.includes(l.v)&&typeof window[l.v]==='function'){pintarLista();window[l.v](...(l.a||[]));}
+    else pintar();
+  }catch(e){console.error(e);pintar();}
+  if(main)main.scrollTop=sTop;window.scrollTo(window.scrollX,winY);
 }
 // también se recuerda hasta dónde bajaste en la pantalla
 addEventListener('pagehide',()=>{try{const l=JSON.parse(sessionStorage.getItem(LS_LUGAR)||'null');if(!l)return;
