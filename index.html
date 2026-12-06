@@ -3043,6 +3043,7 @@ function editarTrat(id,pre){
       honorarioMonto:Number($('#t_honMonto').value)||0,honorarioPagado:Number($('#t_honPagado').value)||0,
       tipoOdonto:tipoCat||t.tipoOdonto||null};
     d.honorarioPagos=logPagosHonorario(t,d.honorarioPagado,t.id?hoy():(d.fecha||hoy()));
+    d.labPagos=logPagosLab(t,d.labAbonado,t.id?hoy():(d.fecha||hoy()));
     // honorario por porcentaje: se calcula sobre (costo − laboratorio) y se guarda también como monto, así Gastos y reportes lo usan igual
     if($('#t_honTipo').value==='pct'&&$('#t_honPct').value!==''){
       const pc=Math.min(100,Math.max(0,Number($('#t_honPct').value)||0));
@@ -4319,9 +4320,10 @@ function campoLabOrtoHTML(x){
         <label class="campo"><span>Abonado al laboratorio (USD)</span><input type="number" step="0.01" min="0" id="ol_abonado" value="${Number(x.labAbonado)>0?x.labAbonado:''}"></label>
       </div></details>`;
 }
-function leerLabOrto(d){
+function leerLabOrto(d,prev){
   const n=document.getElementById('ol_nombre');if(!n)return;
   d.labNombre=n.value.trim();d.labCosto=Number($('#ol_costo').value)||0;d.labAbonado=Number($('#ol_abonado').value)||0;
+  d.labPagos=logPagosLab(prev,d.labAbonado,prev&&prev.id?hoy():(d.fecha||hoy()));
 }
 function editarControlOrto(id,cuotaId){
   const p=pac(selId),o=p.orto,x=(o.controles||[]).find(k=>k.id===id)||{fecha:hoy(),profesionalId:profOrto(o)||profHabitual(p)};
@@ -4372,7 +4374,7 @@ function editarControlOrto(id,cuotaId){
       elastico:$('#o_elastico').value.trim(),nota:$('#o_nota').value.trim(),
       honorarioMonto:Number($('#o_honMonto').value)||0,honorarioPagado:Number($('#o_honPagado').value)||0};
     d.honorarioPagos=logPagosHonorario(x,d.honorarioPagado,x.id?hoy():(d.fecha||hoy()));
-    leerLabOrto(d);
+    leerLabOrto(d,x);
     const profSel=document.getElementById('o_prof');
     if(profSel){const info=profSel.value?datos.profesionales.find(k=>k.id===profSel.value):null;
       d.profesionalId=profSel.value||null;d.profesionalNombre=info?info.nombre:'';}
@@ -4405,7 +4407,7 @@ function editarProcOrto(id){
   ()=>{const nombre=$('#po_nom').value.trim();if(!nombre){avisar('Escribe el procedimiento');return false;}
     const d={...x,id:x.id||uid(),nombre,pieza:$('#po_pieza').value.trim(),fecha:$('#po_fecha').value,
       realizado:$('#po_est').value==='1',costo:Number($('#po_costo').value)||0};
-    leerLabOrto(d);
+    leerLabOrto(d,x);
     const profSel=document.getElementById('po_prof');
     if(profSel){const info=profSel.value?datos.profesionales.find(k=>k.id===profSel.value):null;d.profesionalId=profSel.value||null;d.profesionalNombre=info?info.nombre:'';}
     if(d.realizado&&!d.fecha)d.fecha=hoy();
@@ -6650,6 +6652,17 @@ function logPagosHonorario(prev,nuevoTotal,fechaNueva){
   if(Math.abs(delta)>0.004)log.push({fecha:fechaNueva||hoy(),monto:delta});
   return log;
 }
+/* Abonos al laboratorio con su fecha, igual que los honorarios: así el cierre de caja sabe qué se pagó cada día.
+   Los registros de antes (sin detalle) cuentan en la fecha de la sesión; no se cambia nada de lo ya guardado. */
+function pagosLab(x){if(Array.isArray(x.labPagos)&&x.labPagos.length)return x.labPagos;const v=Number(x.labAbonado)||0;return v>0.004?[{fecha:x.fecha,monto:v}]:[];}
+function logPagosLab(prev,nuevoTotal,fechaNueva){
+  const ant=Number(prev&&prev.labAbonado)||0;
+  const log=(prev&&Array.isArray(prev.labPagos))?prev.labPagos.slice():[];
+  if(!log.length&&ant>0.004)log.push({fecha:(prev&&prev.fecha)||hoy(),monto:ant});
+  const delta=Math.round(((Number(nuevoTotal)||0)-ant)*100)/100;
+  if(Math.abs(delta)>0.004)log.push({fecha:fechaNueva||hoy(),monto:delta});
+  return log;
+}
 function esDelProfesional(x,pr){return x.profesionalId?x.profesionalId===pr.id:(!!x.profesionalNombre&&x.profesionalNombre===pr.nombre);}
 function datosProdProfesional(pr,P){
   const enP=f=>{if(!f)return false;const d=String(f).slice(0,10);return d>=P.desde&&d<=P.hasta;};
@@ -6929,7 +6942,7 @@ function abonarLab(pacienteId,tratamientoId){
   abrirModal(`Abono a ${t.labNombre||'laboratorio'}`,`
     <p class="mini" style="margin-top:0">Paciente: ${esc(p.nombre)} — Costo total: ${usd(t.labCosto)}</p>
     <label class="campo"><span>Total abonado hasta ahora (USD)</span><input type="number" step="0.01" min="0" id="lb_abonado" value="${t.labAbonado??0}"></label>`,
-  ()=>{t.labAbonado=Number($('#lb_abonado').value)||0;guardar();renderGastos();avisar('Actualizado');});
+  ()=>{const v=Number($('#lb_abonado').value)||0;t.labPagos=logPagosLab(t,v);t.labAbonado=v;guardar();renderGastos();avisar('Actualizado');});
 }
 function abrirGastoProfesional(id){
   const g=id?(datos.gastosProfesionales||[]).find(x=>x.id===id):{fecha:hoy()};
@@ -9194,15 +9207,37 @@ function imprimirReporte(){
 let cajaFecha=hoy();
 function cajaDe(f){datos.caja=datos.caja||{};return datos.caja[f]||{inicial:'',salidas:[],contado:'',nota:''};}
 function guardarCaja(f,c){datos.caja=datos.caja||{};datos.caja[f]=c;guardar();}
+/* Pagos del día a laboratorios y a profesionales: honorarios de sesiones, «otros pagos» de Gastos y abonos al laboratorio. */
+function pagosDelDia(f){
+  const filas=[],dia=v=>String(v||'').slice(0,10)===f;
+  (datos.gastosProfesionales||[]).filter(g=>dia(g.fecha)&&Math.abs(Number(g.monto)||0)>0.004).forEach(g=>
+    filas.push({id:'gp'+g.id,tipo:'prof',quien:g.profesionalNombre||'Profesional',detalle:g.concepto||'Pago a profesional',monto:Number(g.monto)||0}));
+  (datos.pacientes||[]).forEach(p=>{
+    const fuentes=[...(p.tratamientos||[]).map(x=>({x,n:nombreSesion(x)||x.sesion||'Tratamiento'})),
+      ...((p.orto&&p.orto.controles)||[]).map(x=>({x,n:'Control de ortodoncia'+(x.procedimiento?' — '+x.procedimiento:'')})),
+      ...((p.orto&&p.orto.procedimientos)||[]).map(x=>({x,n:'Ortodoncia — '+(x.nombre||'procedimiento')}))];
+    fuentes.forEach(({x,n})=>{
+      const corto=String(n).split('\n')[0];
+      pagosHonorario(x).forEach((q,i)=>{const m=Number(q.monto)||0;if(dia(q.fecha)&&Math.abs(m)>0.004)
+        filas.push({id:'h'+x.id+'_'+i,tipo:'prof',quien:x.profesionalNombre||'Profesional',detalle:'Honorario · '+(p.nombre||'Sin nombre')+' · '+corto,monto:m});});
+      pagosLab(x).forEach((q,i)=>{const m=Number(q.monto)||0;if(dia(q.fecha)&&Math.abs(m)>0.004)
+        filas.push({id:'l'+x.id+'_'+i,tipo:'lab',quien:x.labNombre||'Laboratorio',detalle:(p.nombre||'Sin nombre')+' · '+corto,monto:m});});
+    });
+  });
+  return filas;
+}
 function datosCaja(f){
   const R=datosReporte({desde:f,hasta:f}),c=cajaDe(f);
   const porM={Efectivo:0,Transferencia:0,Tarjeta:0,Otro:0};
   R.pagos.forEach(x=>{const m=porM[x.metodo]!==undefined?x.metodo:'Otro';porM[m]+=Number(x.monto)||0;});
   const salidas=(c.salidas||[]).reduce((t,x)=>t+(Number(x.monto)||0),0);
   const prof=(datos.gastosProfesionales||[]).filter(g=>g.fecha===f);
-  const inicial=Number(c.inicial)||0,esperado=Math.round((inicial+porM.Efectivo-salidas)*100)/100;
+  const pagos=pagosDelDia(f),efIds=new Set(c.efectivoIds||[]);
+  const sum=a=>Math.round(a.reduce((t,x)=>t+x.monto,0)*100)/100;
+  const totLab=sum(pagos.filter(x=>x.tipo==='lab')),totProf=sum(pagos.filter(x=>x.tipo==='prof')),totalPagos=sum(pagos),pagosEf=sum(pagos.filter(x=>efIds.has(x.id)));
+  const inicial=Number(c.inicial)||0,esperado=Math.round((inicial+porM.Efectivo-salidas-pagosEf)*100)/100;
   const contado=c.contado===''||c.contado===undefined?null:Number(c.contado)||0;
-  return {R,c,porM,salidas,prof,inicial,esperado,contado,dif:contado===null?null:Math.round((contado-esperado)*100)/100,
+  return {R,c,porM,salidas,prof,pagos,efIds,totLab,totProf,totalPagos,pagosEf,inicial,esperado,contado,dif:contado===null?null:Math.round((contado-esperado)*100)/100,
     total:Object.values(porM).reduce((a,b)=>a+b,0)};
 }
 function verCaja(f){
@@ -9220,6 +9255,7 @@ function verCaja(f){
     <div class="kpi-grid" style="margin-top:16px">
       ${['Efectivo','Transferencia','Tarjeta','Otro'].filter(m=>m!=='Otro'||d.porM.Otro>0).map(m=>`<div class="kpi-card ${m==='Efectivo'?'kpi-verde':m==='Transferencia'?'kpi-azul':'kpi-morado'}"><span>${ico[m]} ${m}</span><b>${usd(d.porM[m])}</b></div>`).join('')}
       <div class="kpi-card kpi-teal"><span>Total cobrado</span><b>${usd(d.total)}</b></div>
+      ${d.totalPagos!==0?`<div class="kpi-card kpi-naranja"><span>Pagado a laboratorios y profesionales</span><b>${usd(d.totalPagos)}</b></div>`:''}
     </div>
     <div class="panel-2col" style="margin-bottom:14px">
       <div class="bloque" style="margin-bottom:0"><div class="barra-tit"><h3>Efectivo en caja</h3></div>
@@ -9227,6 +9263,7 @@ function verCaja(f){
           <tr><td>Caja inicial (con lo que se abrió)</td><td class="der"><input type="number" step="0.01" min="0" id="cj_ini" value="${esc(c.inicial??'')}" placeholder="0.00" style="max-width:120px;text-align:right" ${cerrada?'disabled':''}></td></tr>
           <tr><td>+ Cobrado en efectivo</td><td class="der num">${usd(d.porM.Efectivo)}</td></tr>
           <tr><td>− Salidas de efectivo</td><td class="der num">${usd(d.salidas)}</td></tr>
+          ${d.pagosEf!==0?`<tr><td>− Pagos hechos con la caja <span class="mini">(laboratorio y profesionales)</span></td><td class="der num">${usd(d.pagosEf)}</td></tr>`:''}
           <tr><td><b>= Debe haber en caja</b></td><td class="der num"><b>${usd(d.esperado)}</b></td></tr>
           <tr><td>Contado al cerrar</td><td class="der"><input type="number" step="0.01" min="0" id="cj_cont" value="${esc(c.contado??'')}" placeholder="0.00" style="max-width:120px;text-align:right" ${cerrada?'disabled':''}></td></tr>
           ${d.dif!==null?`<tr><td><b>${d.dif===0?'Cuadra':d.dif>0?'Sobra':'Falta'}</b></td><td class="der num" style="color:${d.dif===0?'var(--clinico)':'var(--alerta)'}"><b>${d.dif===0?'✓ $0.00':usd(Math.abs(d.dif))}</b></td></tr>`:''}
@@ -9235,9 +9272,14 @@ function verCaja(f){
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">${cerrada?`<span class="mini">Cerrada el ${new Date(c.cerradoEl).toLocaleString('es-EC')}</span><button class="btn chico" onclick="reabrirCaja()">Reabrir</button>`:`<button class="btn primario chico" onclick="cerrarCaja()">Cerrar caja</button>`}</div></div>
       <div class="bloque" style="margin-bottom:0"><div class="barra-tit"><h3>Salidas de efectivo</h3>${cerrada?'':'<button class="btn chico der" onclick="agregarSalidaCaja()">+ Agregar salida</button>'}</div>
         ${(c.salidas||[]).length?`<table style="width:100%;display:table">${c.salidas.map(x=>`<tr><td>${esc(x.concepto||'Salida')}</td><td class="der num">${usd(x.monto)}</td><td class="der" style="width:40px">${cerrada?'':`<button class="btn chico peligro" onclick="quitarSalidaCaja('${x.id}')">×</button>`}</td></tr>`).join('')}</table>`:'<p class="mini">Sin salidas. Anota aquí lo que se paga con el efectivo de la caja (compras, pasajes, cambio…).</p>'}
-        ${d.prof.length?`<p class="mini" style="margin:12px 0 4px"><b>Pagos a profesionales registrados hoy</b> (en «Gastos»):</p><table style="width:100%;display:table">${d.prof.map(g=>`<tr><td>${esc(g.profesionalNombre||'')}${g.concepto?' · '+esc(g.concepto):''}</td><td class="der num">${usd(g.monto)}</td></tr>`).join('')}</table><p class="mini" style="margin:4px 0 0">Si se pagaron con efectivo de la caja, anótalos también como salida.</p>`:''}
       </div>
     </div>
+    <div class="bloque"><div class="barra-tit"><h3>Pagos del día a laboratorios y profesionales</h3><span class="mini der">${d.pagos.length} pago${d.pagos.length===1?'':'s'}</span></div>
+      ${d.pagos.length?`<table style="width:100%"><thead><tr><th>Para</th><th>Detalle</th><th class="der">Monto</th><th class="der">De la caja</th></tr></thead><tbody>
+        ${d.pagos.map(x=>`<tr><td>${x.tipo==='lab'?'Laboratorio':'Profesional'}<br><span class="mini">${esc(x.quien)}</span></td><td class="mini">${esc(x.detalle)}</td><td class="der num">${usd(x.monto)}</td><td class="der"><input type="checkbox" ${d.efIds.has(x.id)?'checked':''} ${cerrada?'disabled':''} onchange="marcarPagoCaja('${x.id}',this.checked)" aria-label="Pagado con efectivo de la caja" style="width:auto"></td></tr>`).join('')}
+        <tr><td colspan="2"><b>Total</b> <span class="mini">· Laboratorio ${usd(d.totLab)} · Profesionales ${usd(d.totProf)}</span></td><td class="der num"><b>${usd(d.totalPagos)}</b></td><td></td></tr></tbody></table>
+        <p class="mini" style="margin:8px 0 0">Marca «De la caja» en los que pagaste con el efectivo de hoy: se descuentan de «Debe haber en caja».</p>`
+      :'<p class="mini">No hay pagos a laboratorios ni a profesionales este día. Aparecen aquí los abonos al laboratorio, los honorarios pagados por sesión y los pagos de «Gastos».</p>'}</div>
     <div class="bloque"><div class="barra-tit"><h3>Cobros del día</h3><span class="mini der">${d.R.pagos.length} pago${d.R.pagos.length===1?'':'s'}</span></div>
       ${d.R.pagos.length?`<table style="width:100%"><thead><tr><th>Paciente</th><th>Concepto</th><th>Forma de pago</th><th class="der">Monto</th></tr></thead><tbody>
         ${[...d.R.pagos].sort((a,b)=>String(a.metodo).localeCompare(String(b.metodo))).map(x=>`<tr><td>${esc(x.paciente)}</td><td class="mini">${esc(x.nota||'Abono')}</td><td>${esc(x.metodo||'—')}</td><td class="der num">${usd(x.monto)}</td></tr>`).join('')}
@@ -9256,6 +9298,7 @@ function agregarSalidaCaja(){
     const x=cajaDe(cajaFecha);x.salidas=x.salidas||[];x.salidas.push({id:uid(),concepto:$('#cs_con').value.trim()||'Salida',monto:Math.round(m*100)/100});
     guardarCaja(cajaFecha,x);verCaja();avisar('Salida anotada');});
 }
+function marcarPagoCaja(id,on){const x=cajaDe(cajaFecha),s=new Set(x.efectivoIds||[]);on?s.add(id):s.delete(id);x.efectivoIds=[...s];guardarCaja(cajaFecha,x);verCaja();}
 function quitarSalidaCaja(id){const x=cajaDe(cajaFecha);if(!confirm('¿Quitar esta salida?'))return;x.salidas=(x.salidas||[]).filter(s=>s.id!==id);guardarCaja(cajaFecha,x);verCaja();}
 function cerrarCaja(){
   const x=cajaDe(cajaFecha);x.inicial=$('#cj_ini').value;x.contado=$('#cj_cont').value;x.nota=$('#cj_nota').value.trim();
@@ -9271,10 +9314,11 @@ function imprimirCaja(){
     <div class="est">CIERRE DE CAJA — ${esc(rangoRep('dia',cajaFecha).titulo.toUpperCase())}</div>
     <section><h4>COBRADO POR FORMA DE PAGO</h4><table>${['Efectivo','Transferencia','Tarjeta','Otro'].map(m=>`<tr><td>${m}</td><td style="text-align:right">${usd(d.porM[m])}</td></tr>`).join('')}<tr><td><b>Total cobrado</b></td><td style="text-align:right"><b>${usd(d.total)}</b></td></tr></table></section>
     <section><h4>EFECTIVO EN CAJA</h4><table><tr><td>Caja inicial</td><td style="text-align:right">${usd(d.inicial)}</td></tr><tr><td>+ Cobrado en efectivo</td><td style="text-align:right">${usd(d.porM.Efectivo)}</td></tr>
-      <tr><td>− Salidas de efectivo</td><td style="text-align:right">${usd(d.salidas)}</td></tr><tr><td><b>Debe haber en caja</b></td><td style="text-align:right"><b>${usd(d.esperado)}</b></td></tr>
+      <tr><td>− Salidas de efectivo</td><td style="text-align:right">${usd(d.salidas)}</td></tr>${d.pagosEf!==0?`<tr><td>− Pagos hechos con la caja</td><td style="text-align:right">${usd(d.pagosEf)}</td></tr>`:''}<tr><td><b>Debe haber en caja</b></td><td style="text-align:right"><b>${usd(d.esperado)}</b></td></tr>
       <tr><td>Contado</td><td style="text-align:right">${d.contado===null?'—':usd(d.contado)}</td></tr>${d.dif!==null?`<tr><td><b>${d.dif===0?'Cuadra':d.dif>0?'Sobra':'Falta'}</b></td><td style="text-align:right"><b>${usd(Math.abs(d.dif))}</b></td></tr>`:''}</table>
       ${d.c.nota?`<p style="font-size:10px">Nota: ${esc(d.c.nota)}</p>`:''}</section>
     ${(d.c.salidas||[]).length?`<section><h4>SALIDAS DE EFECTIVO</h4><table>${d.c.salidas.map(x=>`<tr><td>${esc(x.concepto)}</td><td style="text-align:right">${usd(x.monto)}</td></tr>`).join('')}</table></section>`:''}
+    ${d.pagos.length?`<section><h4>PAGOS A LABORATORIOS Y PROFESIONALES</h4><table>${d.pagos.map(x=>`<tr><td>${x.tipo==='lab'?'Laboratorio':'Profesional'} — ${esc(x.quien)}<br><span style="font-size:9px">${esc(x.detalle)}</span></td><td style="text-align:right">${usd(x.monto)}${d.efIds.has(x.id)?' (caja)':''}</td></tr>`).join('')}<tr><td><b>Total</b></td><td style="text-align:right"><b>${usd(d.totalPagos)}</b></td></tr></table></section>`:''}
     <section><h4>COBROS DEL DÍA</h4><table><tr><th>Paciente</th><th>Forma</th><th style="text-align:right">Monto</th></tr>${d.R.pagos.map(x=>`<tr><td>${esc(x.paciente)}</td><td>${esc(x.metodo||'—')}</td><td style="text-align:right">${usd(x.monto)}</td></tr>`).join('')||'<tr><td colspan="3">Sin cobros</td></tr>'}</table></section>
     <div style="display:flex;justify-content:space-around;margin-top:40px;font-size:10px"><div style="border-top:1px solid #333;width:40%;text-align:center;padding-top:4px">Entrega</div><div style="border-top:1px solid #333;width:40%;text-align:center;padding-top:4px">Recibe</div></div></div>`;
   lanzarImpresion();
