@@ -354,6 +354,24 @@ td.der,th.der{text-align:right;padding-right:0;font-variant-numeric:tabular-nums
 .ag-cita.no_asistio{background:#F7E4DE;border-color:#F0CCC0;color:#8a3323}
 .ag-cita.cancelada{background:#EDEFEE;border-color:var(--linea);color:var(--tinta-suave);text-decoration:line-through}
 .ag-linea-hoy{position:absolute;left:0;right:0;height:2px;background:var(--alerta);z-index:3}
+/* En el celular la cuadrícula tiene su propio desplazamiento: así los días (arriba) y las horas (a la izquierda) quedan siempre a la vista */
+@media (max-width:760px){
+  .ag-grid-wrap{max-height:70vh;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .ag-horas{position:sticky;left:0;z-index:8;background:var(--papel);box-shadow:2px 0 6px rgba(10,25,45,.08)}
+  .ag-horas .ag-dia-head{visibility:visible!important;color:transparent;z-index:9}
+  .ag-horas .ag-dia-head b{color:transparent}
+  .ag-dia-head{z-index:6;box-shadow:0 2px 5px rgba(10,25,45,.07)}
+  .ag-dia-head b{font-size:17px}
+  .ag-dia-head.hoy{background:var(--clinico-claro)}
+  /* controles más compactos para que la cuadrícula se vea sin bajar tanto */
+  .ag-cab{gap:6px;margin-bottom:8px}
+  .ag-cab h2{font-size:24px;margin:0}
+  .ag-cab .sub{font-size:13px;margin-top:0}
+  .ag-cab .btn{font-size:12px;padding:6px 10px}
+  .ag-topbar{gap:6px;margin-bottom:10px}
+  .ag-topbar input[type=date]{width:128px;font-size:13px;padding:6px 8px}
+  .ag-topbar .btn{padding:6px 9px;font-size:12.5px}
+}
 /* ortodoncia */
 .orto-resumen{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .orto-progreso{background:var(--linea);border-radius:99px;height:8px;overflow:hidden;margin-top:6px}
@@ -7501,6 +7519,7 @@ const COLOR_ESTADO={Agendada:'#5DB3DE',Confirmada:'#0284C7',Atendida:'#56677A','
 const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 const DIAS_SEM=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 let agendaFecha=hoy(), agendaVista='semana';
+let agScroll=null;
 
 function minutos(hhmm){const [h,m]=(hhmm||'0:0').split(':').map(Number);return h*60+(m||0);}
 function horaLabel(mins){const h=Math.floor(mins/60),m=((mins%60)+60)%60;return `${h}:${String(m).padStart(2,'0')}`;}
@@ -7711,7 +7730,7 @@ function renderAgenda(){
   if(googleConectado)sincronizarDesdeGoogle(false);
   const fechas=agendaVista==='dia'?[agendaFecha]:(()=>{const lun=lunesDeSemana(agendaFecha);return Array.from({length:7},(_,i)=>addDias(lun,i));})();
   $('#vista').innerHTML=`
-    <div class="cabecera"><div><h2>Agenda</h2>
+    <div class="cabecera ag-cab"><div><h2>Agenda</h2>
       <div class="sub">${agendaVista==='dia'?tituloDia(agendaFecha):tituloSemana(fechas)}</div></div>
       <div class="spacer"></div>
       <button class="btn chico" onclick="alternarGoogleCalendar()">${googleConectado?'✓ Google Calendar conectado':'Conectar Google Calendar'}</button>
@@ -7782,7 +7801,29 @@ function pintarGridAgenda(fechas){
     <div class="leyenda" style="margin-top:12px">${ESTADOS_CITA.map(e=>`<span><b style="color:${COLOR_ESTADO[e]}">●</b> ${e}</span>`).join('')}</div>`;
   $('#agGrid').querySelectorAll('.ag-slot').forEach(el=>el.onclick=()=>abrirCita(null,{fecha:el.dataset.fecha,hora:el.dataset.hora}));
   activarArrastreCitas({iniMin,finMin,intervalo,px});
+  ajustarAltoAgenda();
+  /* se conserva el desplazamiento al repintar la misma semana; al cambiar de semana se muestra el día de hoy primero */
+  const w=document.querySelector('.ag-grid-wrap'),clave=agendaVista+'|'+fechas[0];
+  if(w){
+    if(agScroll&&agScroll.k===clave){w.scrollLeft=agScroll.l;w.scrollTop=agScroll.t;}
+    else{
+      const hoyHead=w.querySelector('.ag-dia-head.hoy');
+      if(hoyHead&&w.scrollWidth>w.clientWidth){const col=hoyHead.closest('.ag-dia-col');if(col)w.scrollLeft=Math.max(0,col.offsetLeft-60);}
+    }
+    agScroll={k:clave,l:w.scrollLeft,t:w.scrollTop};
+    w.addEventListener('scroll',()=>{agScroll={k:clave,l:w.scrollLeft,t:w.scrollTop};},{passive:true});
+  }
 }
+/* en el celular la cuadrícula ocupa lo que queda de pantalla entre la cabecera y la barra de abajo */
+function ajustarAltoAgenda(){
+  const w=document.querySelector('.ag-grid-wrap');if(!w)return;
+  if(window.innerWidth>760){w.style.maxHeight='';return;}
+  const h=document.querySelector('header.top'),n=document.querySelector('.bottom-nav'),l=document.getElementById('lecturaBarra');
+  const ocupado=(h?h.offsetHeight:0)+(n?n.offsetHeight:0)+((l&&!l.hidden)?l.offsetHeight:0);
+  w.style.maxHeight=Math.max(300,window.innerHeight-ocupado-24)+'px';
+}
+window.addEventListener('resize',()=>{try{ajustarAltoAgenda();}catch(e){}});
+window.addEventListener('orientationchange',()=>{setTimeout(()=>{try{ajustarAltoAgenda();}catch(e){}},300);});
 /* Arrastrar una cita a otro horario o día (ratón, lápiz o dedo con pulsación larga). Un toque sin mover abre la cita. */
 function activarArrastreCitas(g){
   const grid=document.getElementById('agGrid');if(!grid)return;
