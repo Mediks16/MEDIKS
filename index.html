@@ -357,6 +357,10 @@ td.der,th.der{text-align:right;padding-right:0;font-variant-numeric:tabular-nums
 /* En el celular la cuadrícula tiene su propio desplazamiento: así los días (arriba) y las horas (a la izquierda) quedan siempre a la vista */
 @media (max-width:760px){
   .ag-grid-wrap{max-height:70vh;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  /* las columnas toman la altura de todo el día (no solo de la parte visible), así las líneas y fondos no se cortan al bajar */
+  .ag-grid-wrap{display:grid;grid-template-columns:50px max-content;align-items:stretch}
+  .ag-dias{min-width:0}
+  .ag-dia-col{min-width:132px}
   .ag-horas{position:sticky;left:0;z-index:8;background:var(--papel);box-shadow:2px 0 6px rgba(10,25,45,.08)}
   .ag-horas .ag-dia-head{visibility:visible!important;color:transparent;z-index:9}
   .ag-horas .ag-dia-head b{color:transparent}
